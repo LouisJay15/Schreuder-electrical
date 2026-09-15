@@ -4,10 +4,7 @@
 <header class="site-header">
   <div class="container nav">
     <a class="brand" href="/">
-      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect width="32" height="32" rx="9" fill="#1E8F5E"/>
-        <path d="M16 25C16 25 9 21.5 9 14.8C9 10.9 12 8 15.6 8C15.6 8 16 12 16 15C16 12 16.4 8 16.4 8C20 8 23 10.9 23 14.8C23 21.5 16 25 16 25Z" fill="#fff"/>
-      </svg>
+      <?php require __DIR__ . '/logo-mark.php'; ?>
       Aloe Credit
     </a>
     <button class="nav-toggle" aria-label="Open menu" aria-expanded="false">

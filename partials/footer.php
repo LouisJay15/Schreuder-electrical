@@ -3,10 +3,7 @@
     <div class="footer-grid">
       <div>
         <a class="brand" href="/" style="color:#fff;">
-          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-            <rect width="32" height="32" rx="9" fill="#1E8F5E"/>
-            <path d="M16 25C16 25 9 21.5 9 14.8C9 10.9 12 8 15.6 8C15.6 8 16 12 16 15C16 12 16.4 8 16.4 8C20 8 23 10.9 23 14.8C23 21.5 16 25 16 25Z" fill="#fff"/>
-          </svg>
+          <?php $logoMarkVariant = 'dark'; require __DIR__ . '/logo-mark.php'; ?>
           Aloe Credit
         </a>
         <p style="margin-top:14px; max-width:32ch; color:#9bb3a5; font-size:0.92rem;">Clear, responsible credit for South Africans — transparent terms, no hidden fees, decisions in minutes.</p>

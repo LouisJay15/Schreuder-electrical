@@ -43,7 +43,7 @@ $jsonLd = [
         </div>
 
         <div class="card" style="background:var(--ink); color:#fff; border:none;">
-          <p class="eyebrow" style="color:#7cd6ac;">Estimated repayment</p>
+          <p class="eyebrow" style="color:#5fe0a8;">Estimated repayment</p>
           <h2 style="color:#fff; font-size:2.4rem; margin-bottom:4px;" id="calc-monthly">R0</h2>
           <p class="muted" style="color:#9bb3a5;">per month</p>
           <div style="display:flex; justify-content:space-between; margin-top:20px; padding-top:20px; border-top:1px solid rgba(255,255,255,.15);">

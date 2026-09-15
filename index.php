@@ -41,7 +41,7 @@ $jsonLd = [
         <div class="aloe-visual-mini" aria-hidden="true">
           <?php $aloeVisualLabel = ''; $aloeVisualClass = 'aloe-visual-small'; require __DIR__ . '/partials/aloe-visual.php'; ?>
         </div>
-        <span class="badge" style="background:rgba(30,143,94,.18); color:#7cd6ac;">NCR-registered credit provider</span>
+        <span class="badge" style="background:rgba(0,179,106,.18); color:#5fe0a8;">NCR-registered credit provider</span>
         <h1 style="margin-top:16px;">Ask Aloe Credit anything about our loans.</h1>
         <p class="lede">Our guide answers questions about amounts, rates, eligibility and applying — instantly, with no forms first. It only knows Aloe Credit's products, and can't see anyone's account or company data.</p>
         <div class="hero-cta">

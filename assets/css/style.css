@@ -1,18 +1,20 @@
 /* Aloe Credit — design system
-   Palette: ink-green neutrals + bone background + single emerald accent.
-   Deliberately avoids the beige/brass "premium" cliché and AI-purple glow. */
+   Palette matches the approved logo exactly (extracted from the source
+   Canva design, not eyeballed off a screenshot): brand green #00b36a,
+   ink #1d2727, dark surface #1a2527, light neutral #e8ede8. */
 
 :root {
-  --ink: #0e1a16;
-  --ink-soft: #1c2e27;
+  --ink: #1d2727;
+  --ink-soft: #1a2527;
   --bg: #f7f8f4;
   --surface: #ffffff;
   --line: #e1e6dd;
-  --text: #14201a;
+  --text: #182420;
   --text-muted: #4c5851;
-  --accent: #1e8f5e;
-  --accent-dark: #146b46;
-  --accent-soft: #e6f3ec;
+  --accent: #00b36a;
+  --accent-dark: #007a49;
+  --accent-soft: #e1f5ec;
+  --accent-light: #5fe0a8;
   --accent-contrast: #ffffff;
   --warn: #b3261e;
   --warn-soft: #fbeae9;
@@ -75,7 +77,7 @@ p { margin: 0 0 1em; color: var(--text); }
   color: var(--accent-dark);
   margin: 0 0 12px;
 }
-.section-ink .eyebrow { color: #7cd6ac; }
+.section-ink .eyebrow { color: var(--accent-light); }
 
 /* Buttons */
 .btn {
@@ -96,7 +98,7 @@ p { margin: 0 0 1em; color: var(--text); }
 }
 .btn:active { transform: translateY(1px) scale(0.99); }
 .btn-primary { background: var(--accent); color: var(--accent-contrast); box-shadow: 0 1px 2px rgba(14,26,22,.08); }
-.btn-primary:hover { background: var(--accent-dark); color: #fff; box-shadow: 0 6px 18px -6px rgba(30,143,94,.55); }
+.btn-primary:hover { background: var(--accent-dark); color: #fff; box-shadow: 0 6px 18px -6px rgba(0,179,106,.55); }
 .btn-secondary { background: transparent; color: var(--ink); border-color: var(--line); }
 .btn-secondary:hover { border-color: var(--ink); color: var(--ink); }
 .section-ink .btn-secondary, .hero .btn-secondary { color: #fff; border-color: rgba(255,255,255,.35); }
@@ -132,7 +134,7 @@ p { margin: 0 0 1em; color: var(--text); }
 .hero-art-visual {
   aspect-ratio: 6 / 5;
   display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(120% 100% at 30% 0%, #16281f 0%, #0e1a16 65%);
+  background: radial-gradient(120% 100% at 30% 0%, #25342f 0%, #1a2527 65%);
   padding: clamp(16px, 4vw, 40px);
 }
 .hero-stats { display: flex; gap: 32px; margin-top: 40px; flex-wrap: wrap; }

@@ -1,0 +1,20 @@
+<p>Three numbers decide how a crypto-backed loan behaves: the loan-to-value you start at, the level that triggers a margin call, and the level at which the asset can be sold. You can work out all of them with one division.</p>
+<h2>Loan-to-value</h2>
+<p>Loan-to-value (LTV) is the loan divided by what the asset is worth now. Borrow R600 000 against R1 000 000 of bitcoin and your LTV is 60%. The loan is fixed in rand and the asset is not, so LTV changes all day without you doing anything.</p>
+<h2>How far can the price fall?</h2>
+<p>Fall before a margin call = 1 minus (starting LTV divided by margin call LTV).</p>
+<p>With a margin call at 70% and a final limit at 80%:</p>
+<div class="scroll"><table><thead><tr><th>Starting LTV</th><th>Fall to margin call</th><th>Fall to final limit</th></tr></thead><tbody><tr><th>30%</th><td>57.1%</td><td>62.5%</td></tr><tr><th>40%</th><td>42.9%</td><td>50.0%</td></tr><tr><th>50%</th><td>28.6%</td><td>37.5%</td></tr><tr><th>60%</th><td>14.3%</td><td>25.0%</td></tr></tbody></table></div>
+<p>Dropping from 60% to 50% doubles your room before a margin call. If you do not need the full amount, borrowing less is the cheapest protection there is.</p>
+<h2>What a margin call asks for</h2>
+<p>Say bitcoin falls 15%. The asset is worth R850 000 and LTV is 70.6%. To get back to 60% you could:</p>
+<ul><li>add R150 000 of bitcoin, which brings the asset back to R1 000 000, or</li><li>repay R90 000, which brings the loan down to R510 000, or</li><li>do some of each.</li></ul>
+<p>Repaying takes less money than adding security, because it shrinks the loan directly.</p>
+<h2>What a forced sale does</h2>
+<p>If the call is not met, or the price falls too quickly for one, the lender can sell some of the asset. Suppose it is worth R750 000 against a R600 000 loan, and the lender sells enough to return to 60%. That takes R375 000 of bitcoin: the loan drops to R225 000 and the asset to R375 000. Half of what you had pledged is gone, sold at a low price.</p>
+<p>This is why the final limit is not a safety net for the borrower. It protects the lender.</p>
+<h2>Interest counts too</h2>
+<p>If interest is added to the loan instead of being paid monthly, your LTV climbs even when the price stands still. Ask how interest is charged, and add it to the loan when you do this sum.</p>
+<h2>Four things to settle before you sign</h2>
+<ul><li>The exact margin call and final levels, and which price feed they use.</li><li>How you will be told, and how many hours you have.</li><li>How much is sold in a forced sale, and what it costs you.</li><li>Where your top-up would come from if you were called tomorrow.</li></ul>
+<p><a href="/loan-simulator">Check your own loan in the simulator</a></p>

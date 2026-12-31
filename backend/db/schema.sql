@@ -1,105 +1,92 @@
--- Aloe Credit — database schema (MySQL 5.7+/8, utf8mb4)
--- Import via Xneelo cPanel > phpMyAdmin, or: mysql -u USER -p DBNAME < schema.sql
-
+-- Aloe Credit database (MySQL 5.7+ / MariaDB 10.3+). All times are UTC.
 SET NAMES utf8mb4;
 
-CREATE TABLE IF NOT EXISTS users (
-  id                BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  full_name         VARCHAR(150)  NOT NULL,
-  email             VARCHAR(190)  NOT NULL,
-  phone             VARCHAR(30)   NULL,
-  password_hash     VARCHAR(255)  NOT NULL,
-  role              ENUM('client','admin') NOT NULL DEFAULT 'client',
-  status            ENUM('active','locked') NOT NULL DEFAULT 'active',
+CREATE TABLE users (
+  id               BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  full_name        VARCHAR(120) NOT NULL,
+  email            VARCHAR(190) NOT NULL,
+  company          VARCHAR(160) NOT NULL DEFAULT '',
+  password_hash    VARCHAR(255) NOT NULL,
+  role             ENUM('client','admin') NOT NULL DEFAULT 'client',
+  status           ENUM('active','locked') NOT NULL DEFAULT 'active',
+  session_version  INT UNSIGNED NOT NULL DEFAULT 1,   -- raising it signs out every device
   email_verified_at DATETIME NULL,
-  created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_users_email (email)
+  totp_secret      VARCHAR(255) NULL,                 -- encrypted with APP_KEY
+  totp_last_step   BIGINT UNSIGNED NOT NULL DEFAULT 0, -- a code cannot be used twice
+  created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_email (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- One-time codes: email OTP for 2FA at login, and account email verification.
-CREATE TABLE IF NOT EXISTS otp_codes (
+CREATE TABLE otp_codes (
   id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id     BIGINT UNSIGNED NOT NULL,
-  code_hash   CHAR(64) NOT NULL,      -- sha256 of the 6-digit code, code itself is never stored
-  purpose     ENUM('login_2fa','email_verify') NOT NULL,
+  code_hash   CHAR(64) NOT NULL,
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
   expires_at  DATETIME NOT NULL,
   consumed_at DATETIME NULL,
-  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
   created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_otp_user (user_id, purpose),
+  KEY idx_user (user_id, consumed_at),
+  KEY idx_expires (expires_at),
   CONSTRAINT fk_otp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Password reset tokens (random token, only the hash is stored).
-CREATE TABLE IF NOT EXISTS password_resets (
+CREATE TABLE password_resets (
   id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id     BIGINT UNSIGNED NOT NULL,
   token_hash  CHAR(64) NOT NULL,
   expires_at  DATETIME NOT NULL,
   consumed_at DATETIME NULL,
   created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_reset_user (user_id),
-  KEY idx_reset_token (token_hash),
+  UNIQUE KEY uq_token (token_hash),
+  KEY idx_user (user_id),
+  KEY idx_expires (expires_at),
   CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Generic sliding-window rate limiter shared by login, OTP, password reset, register, contact.
-CREATE TABLE IF NOT EXISTS rate_limit_events (
-  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  bucket     VARCHAR(40)  NOT NULL,
-  identifier VARCHAR(190) NOT NULL,   -- ip, or ip|email
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_rate_lookup (bucket, identifier, created_at)
+CREATE TABLE recovery_codes (
+  id        BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id   BIGINT UNSIGNED NOT NULL,
+  code_hash VARCHAR(255) NOT NULL,
+  KEY idx_user (user_id),
+  CONSTRAINT fk_recovery_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Pre-qualification leads from the public "Apply" form.
--- Deliberately does NOT collect ID numbers or bank details — full KYC happens
--- later inside the authenticated, POPIA-compliant onboarding flow, not here.
-CREATE TABLE IF NOT EXISTS applications (
-  id                BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  user_id           BIGINT UNSIGNED NULL,
-  full_name         VARCHAR(150) NOT NULL,
-  email             VARCHAR(190) NOT NULL,
-  phone             VARCHAR(30)  NOT NULL,
-  employment_status VARCHAR(60)  NOT NULL,
-  monthly_income    VARCHAR(40)  NOT NULL,
-  loan_amount       DECIMAL(10,2) NOT NULL,
-  loan_term_months  SMALLINT UNSIGNED NOT NULL,
-  purpose           VARCHAR(120) NULL,
-  status            ENUM('new','reviewing','approved','declined') NOT NULL DEFAULT 'new',
-  notes             TEXT NULL,
-  ip                VARCHAR(45) NULL,
-  created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_app_status (status),
-  CONSTRAINT fk_app_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS contact_messages (
-  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  name       VARCHAR(150) NOT NULL,
-  email      VARCHAR(190) NOT NULL,
-  phone      VARCHAR(30)  NULL,
-  subject    VARCHAR(150) NULL,
-  message    TEXT NOT NULL,
-  handled    TINYINT(1) NOT NULL DEFAULT 0,
-  ip         VARCHAR(45) NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS audit_log (
+CREATE TABLE enquiries (
   id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id    BIGINT UNSIGNED NULL,
-  event      VARCHAR(60) NOT NULL,
-  detail     VARCHAR(255) NULL,
-  ip         VARCHAR(45) NULL,
-  user_agent VARCHAR(255) NULL,
+  full_name  VARCHAR(120) NOT NULL,
+  email      VARCHAR(190) NOT NULL,
+  company    VARCHAR(160) NOT NULL,
+  segment    ENUM('exchange','fintech','institution','private','other') NOT NULL,
+  message    TEXT NOT NULL,
+  status     ENUM('new','in_review','meeting','closed') NOT NULL DEFAULT 'new',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  KEY idx_audit_user (user_id),
-  KEY idx_audit_event (event)
+  KEY idx_status_created (status, created_at),
+  KEY idx_user (user_id),
+  KEY idx_email (email),
+  KEY idx_created (created_at),
+  CONSTRAINT fk_enquiry_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Seed an admin account: change the email, then set a real password with
--- backend/scripts/make_password_hash.php (never hand-write a hash here).
--- INSERT INTO users (full_name, email, password_hash, role, status, email_verified_at)
--- VALUES ('Admin', 'admin@aloecredit.co.za', '<paste hash here>', 'admin', 'active', NOW());
+CREATE TABLE rate_limit_events (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  bucket     VARCHAR(24) NOT NULL,
+  identifier CHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_lookup (bucket, identifier, created_at),
+  KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Append-only: the application only ever inserts here. Never put emails, codes or passwords in it.
+CREATE TABLE audit_log (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actor_id   BIGINT UNSIGNED NULL,
+  action     VARCHAR(48) NOT NULL,
+  target     VARCHAR(80) NOT NULL DEFAULT '',
+  outcome    ENUM('success','failure','blocked') NOT NULL,
+  ip         VARCHAR(45) NOT NULL DEFAULT '',
+  user_agent VARCHAR(200) NOT NULL DEFAULT '',
+  KEY idx_actor (actor_id),
+  KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,145 +1,60 @@
 <?php
-require_once __DIR__ . '/backend/bootstrap.php';
-
+require __DIR__ . '/backend/bootstrap.php';
+private_page();
 if (current_user()) {
-    header('Location: /dashboard');
-    exit;
+    redirect('/dashboard');
 }
-
-$errors = [];
-$fullName = $email = $phone = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_require();
-
-    if (!rate_limit_allow(aloe_db(), 'register', aloe_client_ip(), ...rate_limit_policy('register'))) {
-        rate_limit_reject();
-    }
-
-    $fullName = clean_str($_POST['full_name'] ?? '', 150);
-    $email = strtolower(clean_str($_POST['email'] ?? '', 190));
-    $phone = clean_str($_POST['phone'] ?? '', 30);
-    $password = (string) ($_POST['password'] ?? '');
-    $confirm = (string) ($_POST['confirm_password'] ?? '');
-    $agreed = isset($_POST['agree_terms']);
-
-    if ($fullName === '' || mb_strlen($fullName) < 2) {
-        $errors['full_name'] = 'Enter your full name.';
-    }
-    if (!valid_email($email)) {
-        $errors['email'] = 'Enter a valid email address.';
-    }
-    if (!valid_phone($phone)) {
-        $errors['phone'] = 'Enter a valid phone number.';
-    }
-    if ($password !== $confirm) {
-        $errors['confirm_password'] = 'Passwords do not match.';
-    }
-    $pwErrors = password_policy_errors($password, $email, $fullName);
-    if ($pwErrors) {
-        $errors['password'] = implode(' ', $pwErrors);
-    } elseif (is_password_pwned($password)) {
-        $errors['password'] = 'That password has appeared in a public data breach. Please choose a different one.';
-    }
-    if (!$agreed) {
-        $errors['agree_terms'] = 'You must accept the Terms and Privacy Policy to continue.';
-    }
-
-    if (!$errors) {
-        $pdo = aloe_db();
-        $exists = $pdo->prepare('SELECT id FROM users WHERE email = :e LIMIT 1');
-        $exists->execute(['e' => $email]);
-        if ($exists->fetch()) {
-            $errors['email'] = 'An account with that email already exists.';
+$error = '';
+$name = $email = $company = '';
+if (is_post()) {
+    require_csrf();
+    $name = line_input('full_name', 120);
+    $email = email_input('email');
+    $company = line_input('company', 160);
+    $password = password_input('password');
+    $error = match (true) {
+        mb_strlen($name) < 2 => 'Enter your name.',
+        !valid_email($email) => 'Enter a valid email address.',
+        !hash_equals($password, password_input('password_again')) => 'The two passwords do not match.',
+        ($_POST['agree'] ?? '') !== '1' => 'Please read and accept the website terms and privacy policy.',
+        default => password_problem($password, $email, $name),
+    };
+    if ($error === '') {
+        enforce_limit('register_ip', client_ip());
+        enforce_limit('otp_send', $email);
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $user = q('SELECT id, email_verified_at FROM users WHERE email = ?', [$email])->fetch();
+        if ($user && $user['email_verified_at']) {
+            // The page looks the same either way. Only the owner of the mailbox learns the account exists.
+            start_code_step(0, $email, 'email', '/dashboard');
+            redirect_then('/verify', static fn () => send_mail($email, 'You already have an Aloe Credit account',
+                "Someone tried to register with this email address, but it already has an account.\n\nIf it was you, sign in at " . site_url('/login') . ' or reset your password at ' . site_url('/forgot-password') . ".\n\nIf it was not you, you can ignore this message."));
         }
-    }
-
-    if (!$errors) {
-        $pdo = aloe_db();
-        $stmt = $pdo->prepare(
-            'INSERT INTO users (full_name, email, phone, password_hash, role, status, created_at)
-             VALUES (:name, :email, :phone, :hash, "client", "active", NOW())'
-        );
-        $stmt->execute([
-            'name'  => $fullName,
-            'email' => $email,
-            'phone' => $phone,
-            'hash'  => password_hash($password, PASSWORD_DEFAULT),
-        ]);
-        $userId = (int) $pdo->lastInsertId();
-        log_event($userId, 'register', $email);
-
-        $code = issue_login_otp($userId, 'login_2fa');
-        aloe_send_otp_email($email, $fullName, $code);
-
-        $_SESSION['pending_2fa_user_id'] = $userId;
-        $_SESSION['pending_2fa_expires'] = time() + 600;
-        $_SESSION['pending_2fa_is_registration'] = true;
-        header('Location: /verify-otp');
-        exit;
+        // The role is never read from the form: new accounts are always clients.
+        q('INSERT INTO users (full_name, email, company, password_hash) VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), company = VALUES(company), password_hash = VALUES(password_hash)', [$name, $email, $company, $hash]);
+        $id = (int) q('SELECT id FROM users WHERE email = ?', [$email])->fetchColumn();
+        audit('register', 'success', "user:$id");
+        start_code_step($id, $email, 'email', '/dashboard');
+        // Applied again once the code is confirmed, so nobody else can slip their own password in before that.
+        $_SESSION['pending']['hash'] = $hash;
+        redirect_then('/verify', static fn () => send_login_code($id, $email));
     }
 }
-
-$pageTitle = 'Create your account';
-$pageDescription = 'Create a free Aloe Credit account to apply for a loan and track your application.';
-$canonicalPath = '/register';
-$noindex = true;
-?><!DOCTYPE html>
-<html lang="en-ZA">
-<head><?php require __DIR__ . '/partials/head.php'; ?></head>
-<body>
-<?php require __DIR__ . '/partials/header.php'; ?>
-<main id="main">
-  <section class="section" style="max-width:520px; margin:0 auto;">
-    <div class="container">
-      <p class="eyebrow">Get started</p>
-      <h1>Create your account</h1>
-      <p class="lede">Takes about a minute. We'll email you a one-time code to verify it's really you.</p>
-
-      <div class="form-card" style="margin-top:24px;">
-        <?php if ($errors): ?>
-          <div class="alert alert-error">Please fix the highlighted fields below.</div>
-        <?php endif; ?>
-        <form method="post" action="/register" novalidate>
-          <?= csrf_field() ?>
-          <div class="field">
-            <label for="full_name">Full name</label>
-            <input type="text" id="full_name" name="full_name" value="<?= e($fullName) ?>" class="<?= isset($errors['full_name']) ? 'has-error' : '' ?>" required>
-            <?php if (isset($errors['full_name'])): ?><span class="error"><?= e($errors['full_name']) ?></span><?php endif; ?>
-          </div>
-          <div class="field">
-            <label for="email">Email address</label>
-            <input type="email" id="email" name="email" value="<?= e($email) ?>" class="<?= isset($errors['email']) ? 'has-error' : '' ?>" required>
-            <?php if (isset($errors['email'])): ?><span class="error"><?= e($errors['email']) ?></span><?php endif; ?>
-          </div>
-          <div class="field">
-            <label for="phone">Phone number</label>
-            <input type="tel" id="phone" name="phone" value="<?= e($phone) ?>" class="<?= isset($errors['phone']) ? 'has-error' : '' ?>" required>
-            <?php if (isset($errors['phone'])): ?><span class="error"><?= e($errors['phone']) ?></span><?php endif; ?>
-          </div>
-          <div class="field">
-            <label for="password">Password</label>
-            <input type="password" id="password" name="password" class="<?= isset($errors['password']) ? 'has-error' : '' ?>" required autocomplete="new-password">
-            <span class="hint">At least 12 characters, with upper, lower, number and symbol.</span>
-            <?php if (isset($errors['password'])): ?><span class="error"><?= e($errors['password']) ?></span><?php endif; ?>
-          </div>
-          <div class="field">
-            <label for="confirm_password">Confirm password</label>
-            <input type="password" id="confirm_password" name="confirm_password" class="<?= isset($errors['confirm_password']) ? 'has-error' : '' ?>" required autocomplete="new-password">
-            <?php if (isset($errors['confirm_password'])): ?><span class="error"><?= e($errors['confirm_password']) ?></span><?php endif; ?>
-          </div>
-          <label class="checkbox-row" style="margin-bottom:20px;">
-            <input type="checkbox" name="agree_terms" <?= isset($_POST['agree_terms']) ? 'checked' : '' ?>>
-            <span>I agree to the <a href="/terms">Terms of Use</a> and <a href="/privacy-policy">Privacy Policy</a>.</span>
-          </label>
-          <?php if (isset($errors['agree_terms'])): ?><p class="error" style="margin-top:-12px;"><?= e($errors['agree_terms']) ?></p><?php endif; ?>
-          <button type="submit" class="btn btn-primary btn-block">Create account</button>
-        </form>
-      </div>
-      <p style="margin-top:20px; text-align:center;" class="muted">Already have an account? <a href="/login">Log in</a></p>
-    </div>
-  </section>
-</main>
-<?php require __DIR__ . '/partials/footer.php'; ?>
-</body>
-</html>
+$csrf = csrf_field();
+page_start(['title' => 'Create an account', 'path' => '/register', 'index' => false]);
+?>
+<div class="auth"><h1>Create an account</h1><p>Use it to keep track of your enquiries with us. It is not a loan application.</p>
+<form class="form" method="post" action="/register">
+  <?= form_error($error) . $csrf ?>
+  <?= field('full_name', 'Your name', ['value' => $name, 'autocomplete' => 'name', 'maxlength' => 120]) ?>
+  <?= field('email', 'Email', ['type' => 'email', 'value' => $email, 'autocomplete' => 'username', 'maxlength' => 190]) ?>
+  <?= field('company', 'Company, if any', ['value' => $company, 'autocomplete' => 'organization', 'maxlength' => 160, 'required' => false]) ?>
+  <?= field('password', 'Password', ['type' => 'password', 'class' => 'pw', 'autocomplete' => 'new-password', 'minlength' => 12, 'maxlength' => 72], PASSWORD_HINT) ?>
+  <?= field('password_again', 'Password again', ['type' => 'password', 'class' => 'pw', 'autocomplete' => 'new-password', 'maxlength' => 72]) ?>
+  <label class="check"><input type="checkbox" data-show-password> Show passwords</label>
+  <label class="check"><input type="checkbox" name="agree" value="1" required><span>I accept the <a href="/terms">website terms</a> and <a href="/privacy">privacy policy</a></span></label>
+  <button class="button">Create account</button>
+</form>
+<p>Already registered? <a href="/login">Sign in</a></p></div>
+<?php page_end();

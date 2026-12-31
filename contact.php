@@ -1,128 +1,57 @@
 <?php
-require_once __DIR__ . '/backend/bootstrap.php';
-
-$errors = [];
-$success = false;
-$values = ['name' => '', 'email' => '', 'phone' => '', 'subject' => '', 'message' => ''];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_require();
-    $pdo = aloe_db();
-
-    if (!rate_limit_allow($pdo, 'contact', aloe_client_ip(), ...rate_limit_policy('contact'))) {
-        rate_limit_reject();
-    }
-
-    if (($_POST['website'] ?? '') !== '') {
-        $success = true;
-    } else {
-        $values['name'] = clean_str($_POST['name'] ?? '', 150);
-        $values['email'] = strtolower(clean_str($_POST['email'] ?? '', 190));
-        $values['phone'] = clean_str($_POST['phone'] ?? '', 30);
-        $values['subject'] = clean_str($_POST['subject'] ?? '', 150);
-        $values['message'] = clean_str($_POST['message'] ?? '', 2000);
-
-        if ($values['name'] === '') {
-            $errors['name'] = 'Enter your name.';
+require __DIR__ . '/backend/bootstrap.php';
+const SEGMENTS = ['exchange' => 'A crypto exchange or platform', 'fintech' => 'A fintech', 'institution' => 'An institution', 'private' => 'A private holder', 'other' => 'Something else'];
+$user = current_user();
+$error = '';
+$in = ['full_name' => $user['full_name'] ?? '', 'email' => $user['email'] ?? '', 'company' => $user['company'] ?? '', 'message' => '',
+    'segment' => is_string($_GET['segment'] ?? null) && isset(SEGMENTS[$_GET['segment']]) ? $_GET['segment'] : ''];
+if (is_post()) {
+    require_csrf();
+    $in = ['full_name' => line_input('full_name', 120), 'email' => $user['email'] ?? email_input('email'), 'company' => line_input('company', 160),
+        'message' => text_input('message', 3000), 'segment' => line_input('segment', 20)];
+    $error = match (true) {
+        mb_strlen($in['full_name']) < 2 => 'Enter your name.',
+        !valid_email($in['email']) => 'Enter an email address we can reply to.',
+        !isset(SEGMENTS[$in['segment']]) => 'Choose the option that describes you.',
+        mb_strlen($in['message']) < 10 => 'Tell us a little more in the message.',
+        default => '',
+    };
+    if ($error === '') {
+        enforce_limit('enquiry_ip', client_ip());
+        enforce_limit('enquiry_email', $in['email']);
+        q('INSERT INTO enquiries (user_id, full_name, email, company, segment, message) VALUES (?, ?, ?, ?, ?, ?)',
+            [$user['id'] ?? null, $in['full_name'], $in['email'], $in['company'], $in['segment'], $in['message']]);
+        $id = db()->lastInsertId();
+        audit('enquiry_sent', 'success', "enquiry:$id");
+        if (env('CONTACT_EMAIL')) {
+            // No personal details in the email: staff read the enquiry in the admin area.
+            send_mail(env('CONTACT_EMAIL'), "New website enquiry $id", 'A new enquiry is waiting: ' . site_url("/admin/enquiry?id=$id"));
         }
-        if (!valid_email($values['email'])) {
-            $errors['email'] = 'Enter a valid email address.';
-        }
-        if (mb_strlen($values['message']) < 10) {
-            $errors['message'] = 'Tell us a little more (at least 10 characters).';
-        }
-
-        if (!$errors) {
-            $stmt = $pdo->prepare(
-                'INSERT INTO contact_messages (name, email, phone, subject, message, ip, created_at)
-                 VALUES (:name, :email, :phone, :subject, :message, :ip, NOW())'
-            );
-            $stmt->execute([
-                'name' => $values['name'], 'email' => $values['email'], 'phone' => $values['phone'] ?: null,
-                'subject' => $values['subject'] ?: null, 'message' => $values['message'], 'ip' => aloe_client_ip(),
-            ]);
-            $success = true;
-        }
+        flash('Thank you. Your enquiry has been received and the team will reply by email.');
+        redirect('/contact');
     }
 }
-
-$pageTitle = 'Contact us';
-$pageDescription = 'Get in touch with Aloe Credit — questions about loans, applications, or your account.';
-$canonicalPath = '/contact';
-$jsonLd = [
-    '@context' => 'https://schema.org',
-    '@type' => 'ContactPage',
-    'name' => 'Contact Aloe Credit',
-];
-?><!DOCTYPE html>
-<html lang="en-ZA">
-<head><?php require __DIR__ . '/partials/head.php'; ?></head>
-<body>
-<?php require __DIR__ . '/partials/header.php'; ?>
-<main id="main">
-  <section class="section">
-    <div class="container grid grid-2" style="align-items:start; gap:56px;">
-      <div>
-        <p class="eyebrow">Contact</p>
-        <h1>We're here to help.</h1>
-        <p class="lede">Questions about an application, your account, or how our loans work — reach out and a real person will get back to you within one business day.</p>
-
-        <div class="grid" style="gap:16px; margin-top:32px;">
-          <div class="card">
-            <h3>Email</h3>
-            <p class="muted" style="margin:0;"><a href="mailto:hello@aloecredit.co.za">hello@aloecredit.co.za</a></p>
-          </div>
-          <div class="card">
-            <h3>Phone</h3>
-            <p class="muted" style="margin:0;">0800 ALOE CR (0800 256 327) · Mon–Fri, 8am–5pm SAST</p>
-          </div>
-          <div class="card">
-            <h3>Registered office</h3>
-            <p class="muted" style="margin:0;">Aloe Credit (Pty) Ltd, Cape Town, South Africa</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-card">
-        <?php if ($success): ?>
-          <div class="alert alert-success">Thanks — your message is on its way. We'll reply within one business day.</div>
-        <?php else: ?>
-          <?php if ($errors): ?><div class="alert alert-error">Please fix the highlighted fields below.</div><?php endif; ?>
-          <form method="post" action="/contact" novalidate>
-            <?= csrf_field() ?>
-            <input type="text" name="website" value="" autocomplete="off" tabindex="-1" class="visually-hidden" aria-hidden="true">
-            <div class="field">
-              <label for="name">Name</label>
-              <input type="text" id="name" name="name" value="<?= e($values['name']) ?>" class="<?= isset($errors['name']) ? 'has-error' : '' ?>" required>
-              <?php if (isset($errors['name'])): ?><span class="error"><?= e($errors['name']) ?></span><?php endif; ?>
-            </div>
-            <div class="grid grid-2" style="gap:16px;">
-              <div class="field">
-                <label for="email">Email</label>
-                <input type="email" id="email" name="email" value="<?= e($values['email']) ?>" class="<?= isset($errors['email']) ? 'has-error' : '' ?>" required>
-                <?php if (isset($errors['email'])): ?><span class="error"><?= e($errors['email']) ?></span><?php endif; ?>
-              </div>
-              <div class="field">
-                <label for="phone">Phone <span class="hint">(optional)</span></label>
-                <input type="tel" id="phone" name="phone" value="<?= e($values['phone']) ?>">
-              </div>
-            </div>
-            <div class="field">
-              <label for="subject">Subject</label>
-              <input type="text" id="subject" name="subject" value="<?= e($values['subject']) ?>">
-            </div>
-            <div class="field">
-              <label for="message">Message</label>
-              <textarea id="message" name="message" rows="5" class="<?= isset($errors['message']) ? 'has-error' : '' ?>" required><?= e($values['message']) ?></textarea>
-              <?php if (isset($errors['message'])): ?><span class="error"><?= e($errors['message']) ?></span><?php endif; ?>
-            </div>
-            <button type="submit" class="btn btn-primary btn-block">Send message</button>
-          </form>
-        <?php endif; ?>
-      </div>
-    </div>
-  </section>
-</main>
-<?php require __DIR__ . '/partials/footer.php'; ?>
-</body>
-</html>
+$csrf = csrf_field();
+page_start(['title' => 'Talk to Aloe Credit', 'path' => '/contact', 'crumbs' => ['Contact' => '/contact'],
+    'description' => 'Contact Aloe Credit about white-label crypto-backed lending for your platform, or a rand facility against digital assets for an institution or private holder.']);
+?>
+<div class="intro"><h1>Tell us what you are trying to do</h1><p>A few sentences are enough. We reply by email.</p></div>
+<div class="two">
+<form class="form" method="post" action="/contact">
+  <?= form_error($error) . $csrf ?>
+  <div class="field"><label for="segment">I am</label><select id="segment" name="segment" required><option value="">Choose one</option><?php foreach (SEGMENTS as $k => $v): ?><option value="<?= $k ?>"<?= $in['segment'] === $k ? ' selected' : '' ?>><?= e($v) ?></option><?php endforeach; ?></select></div>
+  <?= field('full_name', 'Your name', ['value' => $in['full_name'], 'autocomplete' => 'name', 'maxlength' => 120]) ?>
+  <?= field('email', 'Email', ['type' => 'email', 'value' => $in['email'], 'autocomplete' => 'email', 'maxlength' => 190, 'readonly' => (bool) $user]) ?>
+  <?= field('company', 'Company, if any', ['value' => $in['company'], 'autocomplete' => 'organization', 'maxlength' => 160, 'required' => false]) ?>
+  <div class="field"><label for="message">Message</label><textarea id="message" name="message" required minlength="10" maxlength="3000" aria-describedby="message-hint"><?= e($in['message']) ?></textarea><p class="hint" id="message-hint">Please leave out ID numbers, passwords, seed phrases and private keys.</p></div>
+  <button class="button">Send enquiry</button>
+  <p class="hint">We use this only to reply to you. See the <a href="/privacy">privacy policy</a>.</p>
+</form>
+<div>
+  <h2>What helps us answer well</h2>
+  <p><b>Platforms:</b> which assets you hold for clients, roughly how many clients, and which licence you operate under.</p>
+  <p><b>Borrowers:</b> which asset, its approximate value in rand, and what the loan is for.</p>
+  <?php if (env('CONTACT_EMAIL')): ?><p><b>Email:</b> <a href="mailto:<?= e(env('CONTACT_EMAIL')) ?>"><?= e(env('CONTACT_EMAIL')) ?></a></p><?php endif; ?>
+</div>
+</div>
+<?php page_end();

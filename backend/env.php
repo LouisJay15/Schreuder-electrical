@@ -1,37 +1,31 @@
 <?php
 declare(strict_types=1);
 
-/** Minimal .env loader — no Composer dependency required on shared hosting. */
-function aloe_load_env(string $path): void
+function load_env(string $path): void
 {
-    if (!is_file($path) || !is_readable($path)) {
+    if (!is_readable($path)) {
         return;
     }
     foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
         $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#')) {
+        if ($line === '' || $line[0] === '#' || !str_contains($line, '=')) {
             continue;
         }
-        if (!str_contains($line, '=')) {
-            continue;
+        [$key, $value] = array_map('trim', explode('=', $line, 2));
+        if (preg_match('/^(["\'])(.*)\1$/', $value, $m)) {
+            $value = $m[2];
         }
-        [$key, $value] = explode('=', $line, 2);
-        $key = trim($key);
-        $value = trim($value);
-        $value = trim($value, "\"'");
-        if ($key !== '' && getenv($key) === false) {
+        if (getenv($key) === false) {
             putenv("$key=$value");
-            $_ENV[$key] = $value;
         }
     }
 }
 
-// Prefer a .env stored one level above the web root (not publicly servable).
-// Fall back to the project root for hosts where that isn't possible.
-aloe_load_env(dirname(__DIR__, 2) . '/.env');
-aloe_load_env(dirname(__DIR__) . '/.env');
+// Above the web root first: that copy can never be served.
+load_env(dirname(__DIR__, 2) . '/.env');
+load_env(dirname(__DIR__) . '/.env');
 
-function env(string $key, ?string $default = null): ?string
+function env(string $key, string $default = ''): string
 {
     $value = getenv($key);
     return $value === false ? $default : $value;

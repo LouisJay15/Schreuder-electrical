@@ -1,74 +1,48 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Sliding-window rate limiter backed by rate_limit_events.
- * Applied to every auth-adjacent endpoint per the FinTech-standard pattern of
- * layering a tight per-account/IP limit with a looser per-IP limit, so a
- * single stolen identifier can't be brute-forced and one IP can't spray many
- * accounts either.
- */
+/** [attempts, seconds] */
+const RATE_LIMITS = [
+    'login_pair'    => [5, 900],
+    'login_ip'      => [20, 900],
+    'login_account' => [30, 3600],
+    'otp_check'     => [10, 900],
+    'otp_send'      => [5, 1800],
+    'totp_check'    => [6, 900],
+    'reset_account' => [3, 3600],
+    'reset_ip'      => [10, 3600],
+    'reset_confirm' => [10, 3600],
+    'register_ip'   => [5, 3600],
+    'reauth'        => [6, 900],
+    'enquiry_ip'    => [5, 3600],
+    'enquiry_email' => [3, 86400],
+];
 
-function aloe_client_ip(): string
+/** Keyed hash, so the table never holds a readable IP or email address. */
+function private_hash(string $value): string
 {
-    $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-    if ($forwarded !== '') {
-        $parts = explode(',', $forwarded);
-        return trim($parts[0]);
+    return hash_hmac('sha256', $value, env('APP_KEY', 'unset'));
+}
+
+function within_limit(string $bucket, string $who): bool
+{
+    [$max, $seconds] = RATE_LIMITS[$bucket];
+    $id = private_hash($who);
+    // Record first, then count. The other way round lets parallel requests all slip through.
+    q('INSERT INTO rate_limit_events (bucket, identifier) VALUES (?, ?)', [$bucket, $id]);
+    $count = (int) q(
+        'SELECT COUNT(*) FROM rate_limit_events WHERE bucket = ? AND identifier = ? AND created_at > NOW() - INTERVAL ? SECOND',
+        [$bucket, $id, $seconds]
+    )->fetchColumn();
+    return $count <= $max;
+}
+
+function enforce_limit(string $bucket, string $who): void
+{
+    if (!within_limit($bucket, $who)) {
+        audit('rate_limited', 'blocked', $bucket);
+        $seconds = RATE_LIMITS[$bucket][1];
+        header('Retry-After: ' . $seconds);
+        stop_with(429, 'Too many attempts', 'To keep accounts safe we have paused this for a while. Please try again in ' . max(1, intdiv($seconds, 60)) . ' minutes.');
     }
-    return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-}
-
-function rate_limit_count(PDO $pdo, string $bucket, string $identifier, int $windowSeconds): int
-{
-    $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM rate_limit_events
-         WHERE bucket = :bucket AND identifier = :identifier
-           AND created_at >= (NOW() - INTERVAL :window SECOND)'
-    );
-    $stmt->execute(['bucket' => $bucket, 'identifier' => $identifier, 'window' => $windowSeconds]);
-    return (int) $stmt->fetchColumn();
-}
-
-function rate_limit_record(PDO $pdo, string $bucket, string $identifier): void
-{
-    $stmt = $pdo->prepare('INSERT INTO rate_limit_events (bucket, identifier, created_at) VALUES (:b, :i, NOW())');
-    $stmt->execute(['b' => $bucket, 'i' => $identifier]);
-}
-
-/** Returns true when the action is still allowed under the limit; records the attempt either way. */
-function rate_limit_allow(PDO $pdo, string $bucket, string $identifier, int $max, int $windowSeconds): bool
-{
-    $count = rate_limit_count($pdo, $bucket, $identifier, $windowSeconds);
-    rate_limit_record($pdo, $bucket, $identifier);
-    return $count < $max;
-}
-
-/** Per-endpoint limit presets, expressed as [max attempts, window seconds]. */
-function rate_limit_policy(string $bucket): array
-{
-    return match ($bucket) {
-        'login_account'      => [5, 900],    // 5 / 15 min per ip|email
-        'login_ip'           => [20, 900],   // 20 / 15 min per ip (credential-stuffing guard)
-        'otp_verify'         => [5, 600],    // 5 / 10 min per user
-        'otp_resend'         => [3, 600],    // 3 / 10 min per user
-        'password_reset_account' => [3, 3600], // 3 / hour per ip|email
-        'password_reset_ip'  => [8, 3600],   // 8 / hour per ip
-        'password_reset_confirm' => [10, 3600], // 10 / hour per ip (token itself is the real gate)
-        'register'           => [5, 3600],   // 5 / hour per ip
-        'contact'             => [5, 3600],  // 5 / hour per ip
-        'apply'                => [5, 3600], // 5 / hour per ip
-        'chat'                => [40, 600],  // 40 / 10 min per ip — cheap to serve, still capped against scripted abuse
-        default              => [10, 600],
-    };
-}
-
-/** JSON 429 helper for API endpoints. */
-function rate_limit_reject(): void
-{
-    http_response_code(429);
-    header('Content-Type: application/json');
-    header('Retry-After: 900');
-    echo json_encode(['ok' => false, 'error' => 'Too many attempts. Please wait a while and try again.']);
-    exit;
 }

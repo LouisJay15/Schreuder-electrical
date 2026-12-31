@@ -1,56 +1,78 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Hardened, cookie-based PHP session. The session ID is the ONLY thing that
- * ever touches the client — as an HttpOnly, Secure, SameSite=Strict cookie.
- * No auth token, role, or user id is ever written to localStorage/sessionStorage;
- * front-end JS has no access to session state at all, which is what stops a
- * successful XSS from being able to steal or forge a login.
- */
+const IDLE_SECONDS = 1800;
+const ADMIN_IDLE_SECONDS = 900;
+const ABSOLUTE_SECONDS = 28800;
 
-if (session_status() === PHP_SESSION_NONE) {
-    $aloeConfig = require __DIR__ . '/../config.php';
+function session_cookie_name(): string
+{
+    return is_https() ? '__Host-aloe' : 'aloe';
+}
 
-    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+/** Public pages only open a session if the visitor already has one, so browsing sets no cookie. */
+function session_exists(): bool
+{
+    return session_status() === PHP_SESSION_ACTIVE || isset($_COOKIE[session_cookie_name()]);
+}
 
-    session_name($aloeConfig['session_name']);
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path'     => '/',
-        'domain'   => '',
-        'secure'   => $isHttps,
-        'httponly' => true,
-        'samesite' => 'Strict',
-    ]);
+function open_session(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
+    ini_set('session.gc_maxlifetime', (string) ABSOLUTE_SECONDS);
+    session_name(session_cookie_name());
+    // Lax, not Strict: Strict would drop the login when someone follows a link from their email.
+    session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
 
-    // Idle timeout (30 min) and absolute timeout (8 h), enforced server-side.
     $now = time();
-    if (isset($_SESSION['last_active']) && ($now - $_SESSION['last_active']) > 1800) {
-        aloe_logout();
-    } elseif (isset($_SESSION['started_at']) && ($now - $_SESSION['started_at']) > 28800) {
-        aloe_logout();
+    $idle = ($_SESSION['mfa'] ?? '') === 'totp' ? ADMIN_IDLE_SECONDS : IDLE_SECONDS;
+    if ($now - ($_SESSION['seen'] ?? $now) > $idle || $now - ($_SESSION['born'] ?? $now) > ABSOLUTE_SECONDS) {
+        reset_session();
     }
-    $_SESSION['last_active'] = $now;
+    $_SESSION['born'] ??= $now;
+    $_SESSION['seen'] = $now;
 }
 
-function aloe_regenerate_session(): void
+function reset_session(): void
 {
+    $_SESSION = ['born' => time(), 'seen' => time()];
     session_regenerate_id(true);
-    $_SESSION['started_at'] = time();
-    $_SESSION['last_active'] = time();
 }
 
-function aloe_logout(): void
+function csrf_field(): string
 {
-    $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+    open_session();
+    $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+    return '<input type="hidden" name="csrf" value="' . $_SESSION['csrf'] . '">';
+}
+
+function require_csrf(): void
+{
+    open_session();
+    $sent = $_POST['csrf'] ?? '';
+    if (!is_string($sent) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $sent)) {
+        stop_with(403, 'This page has expired', 'It was open for a while, so for safety we did not send the form. Go back, refresh the page and try again.');
     }
-    session_destroy();
+}
+
+function flash(string $message): void
+{
+    open_session();
+    $_SESSION['flash'] = $message;
+}
+
+function take_flash(): string
+{
+    if (!session_exists()) {
+        return '';
+    }
+    open_session();
+    $message = $_SESSION['flash'] ?? '';
+    unset($_SESSION['flash']);
+    return $message;
 }
